@@ -5,3 +5,7 @@ outputs/
 *.pt
 *.log
 .DS_Store
+/controlled/
+/controlled
+/calibration_results/
+/checkpoints/*.pth

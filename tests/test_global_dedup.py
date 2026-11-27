@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fimrnet_release.global_dedup import (
+from global_dedup import (
     deduplicate_by_slide,
     load_manifest,
     load_manifest_slide_ids,

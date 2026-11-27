@@ -170,28 +170,29 @@ class Platform:
                     for box in result.boxes:
                         class_id = int(box.cls.item())
                         local_x1, local_y1, local_x2, local_y2 = map(float, box.xyxy[0].tolist())
-                        row = map_detection_to_global(
-                            {
-                                "detection_id": f"D{len(detections) + 1:08d}",
-                                "class_id": class_id,
-                                "class_name": self.model.names[class_id],
-                                "confidence": float(box.conf.item()),
-                                "local_x1": local_x1,
-                                "local_y1": local_y1,
-                                "local_x2": local_x2,
-                                "local_y2": local_y2,
-                            },
-                            metadata,
-                        )
+                        row = {
+                            "detection_id": f"D{len(detections) + 1:08d}",
+                            "class_id": class_id,
+                            "class_name": self.model.names[class_id],
+                            "confidence": float(box.conf.item()),
+                            "local_x1": local_x1,
+                            "local_y1": local_y1,
+                            "local_x2": local_x2,
+                            "local_y2": local_y2,
+                        }
+                        if self.args.global_dedup:
+                            row = map_detection_to_global(row, metadata)
                         if row is None:
                             skipped_padding_centers += 1
                         else:
                             detections.append(row)
                 if len(previews) < self.args.preview_limit:
                     previews.append(Image.fromarray(result.plot()[..., ::-1]))
-        retained, duplicate_matches = deduplicate_by_slide(
-            detections, self.args.dedup_iou, self.args.class_aware_dedup
-        )
+        retained, duplicate_matches = detections, []
+        if self.args.global_dedup:
+            retained, duplicate_matches = deduplicate_by_slide(
+                detections, self.args.dedup_iou, self.args.class_aware_dedup
+            )
         counts, weights = Counter(), Counter()
         for row in retained:
             counts[row["class_name"]] += 1
@@ -201,11 +202,11 @@ class Platform:
         report.update({
             "tile_count": len(state["tiles"]),
             "confidence_threshold": confidence,
-            "cross_tile_deduplication": True,
-            "global_dedup_iou": self.args.dedup_iou,
-            "class_aware_deduplication": self.args.class_aware_dedup,
+            "cross_tile_deduplication": self.args.global_dedup,
+            "global_dedup_iou": self.args.dedup_iou if self.args.global_dedup else None,
+            "class_aware_deduplication": self.args.class_aware_dedup if self.args.global_dedup else None,
             "raw_detections": len(detections),
-            "unique_glands": len(retained),
+            "aggregated_detections": len(retained),
             "duplicates_removed": len(duplicate_matches),
             "class_conflict_duplicates": sum(row["class_conflict"] for row in duplicate_matches),
             "detections_skipped_in_edge_padding": skipped_padding_centers,
@@ -231,8 +232,9 @@ def build_app(platform):
         gr.Markdown(
             "论文预处理：1.5×放大 · 2048×2048切片 · 25%重叠 · Otsu组织掩膜与闭运算 · "
             "组织覆盖率≥0.8 · 灰度标准差≥15 · 边缘白色补齐。\n\n"
-            "患者评分采用置信度加权；低于固定阈值时归入HGAIM。整图分析会将检测框映射回全局坐标，"
-            "并对重叠切片中的重复腺体进行置信度优先去重。"
+            "患者评分采用置信度加权；低于固定阈值时归入HGAIM。"
+            + ("本次会话启用了跨切片置信度优先去重。" if platform.args.global_dedup
+               else "本次会话保留跨切片重复检测。")
         )
         with gr.Tabs():
             with gr.TabItem("单图检测（腺体级）"):
@@ -279,6 +281,7 @@ def main():
     parser.add_argument("--imgsz", type=int, default=896)
     parser.add_argument("--iou", type=float, default=0.7)
     parser.add_argument("--dedup-iou", type=float, default=0.5)
+    parser.add_argument("--global-dedup", action="store_true", help="Opt in to cross-tile deduplication")
     parser.add_argument("--class-aware-dedup", action="store_true")
     parser.add_argument("--max-det", type=int, default=300)
     parser.add_argument("--patient-cutoff", type=float, default=0.4776)

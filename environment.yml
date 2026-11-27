@@ -1,0 +1,6 @@
+name: fimrnet-repro
+channels:
+  - conda-forge
+dependencies:
+  - python=3.9.19
+  - pip=24.0

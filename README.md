@@ -1,183 +1,56 @@
-# FIMR-Net code release (work in progress)
+# FIMR-Net research code
 
-This directory contains the anonymous research implementation of FIMR-Net.
-No author names, affiliations, contact information, or private dataset links
-are included.
+FIMR-Net detects Normal, Negative and Positive glands in FOLH1-stained image tiles. Patient scores are confidence-weighted measurements of the positive gland fraction. This repository is for research use.
 
-The current release covers four stages:
+The detector architecture and archived training arguments are in [configs](configs). See the [experiment commands](docs/reproducibility.md) and [controlled-access procedure](DATA_AND_MODEL_ACCESS.md).
 
-1. WSI/image enlargement, overlapping tiling, and quality filtering.
-2. Three-class gland detector training (`Normal`, `Negative`, `Positive`).
-3. WSI-coordinate cross-tile deduplication of overlapping gland detections.
-4. Confidence-weighted patient scoring and risk stratification.
+## Install
 
-> **Research use only.** This software is not a medical device and must not be
-> used as the sole basis for clinical diagnosis or treatment decisions.
-
-## 1. Preprocess whole-slide images
-
-The defaults match the paper: 1.5x enlargement, 2048-pixel tiles, 25% overlap,
-low-resolution Otsu tissue masking, tissue coverage >= 0.8, and grayscale
-standard deviation >= 15. Edge tiles are padded with white pixels.
+On Linux x86-64:
 
 ```bash
-python fimrnet_release/preprocess.py \
-  --input-dir /path/to/wsis \
-  --output-dir /path/to/tiles
+conda env create -f environment.yml
+conda activate fimrnet-repro
+python -m pip install -r requirements.txt
 ```
 
-Outputs are arranged by slide ID. `tiles_manifest.csv` records the coordinates
-and quality measurements of every candidate tile.
+The pinned environment specifies Python 3.9.19, PyTorch 2.4.0 and torchvision 0.19.0 built for CUDA 12.1, and Ultralytics 8.3.97. CPU inference is supported by the same build.
 
-## 2. Train the gland detector
+## Inference on the archived external tiles
 
-The training entry point accepts a model configuration and dataset YAML.
+Run from this repository root. Set `DATA`, `COHORT` and `MODEL` to the approved inputs described in [the access procedure](DATA_AND_MODEL_ACCESS.md).
 
 ```bash
-python fimrnet_release/train.py \
-  --model-config /path/to/model.yaml \
-  --pretrained /path/to/pretrained.pt \
-  --data /path/to/dataset.yaml \
-  --device 0
+python infer.py --weights "$MODEL" --source "$DATA/images/sensetive" \
+  --conf 0.4 --iou 0.7 --imgsz 640 --batch 8 --max-det 300 \
+  --patient-cutoff 0.4776 --no-global-dedup --device cpu --output-dir runs/external_raw
+
+python evaluate.py --predictions runs/external_raw/patient_summary.csv \
+  --labels "$COHORT/external_cohort.csv" --cutoff 0.4776 \
+  --bootstrap 5000 --seed 42 --output runs/external_raw/metrics.json
 ```
 
-The default training settings are: image size 896,
-150 epochs, batch size 16, SGD, AMP disabled, and mosaic disabled for the final
-10 epochs.
+Within-tile NMS runs at IoU 0.7. The default aggregation retains detections across overlapping tiles, including when a preprocessing manifest is available. The ratio is the sum of Positive confidences divided by the combined Positive and Negative confidence sums. A ratio strictly below 0.4776 is classified as HGAIM. The HGAIM ROC score is one minus the ratio. A zero denominator is recorded as `INSUFFICIENT_EVIDENCE`; evaluation requires a finite score for every patient in the supplied cohort.
 
-The paper's final detector is described as YOLOv12 + Focal Loss. This training
-wrapper can accept the corresponding model YAML and weights, but the exact
-Focal Loss implementation used to train the released checkpoint must be
-verified and included before claiming full training reproducibility.
+For archived flat directories, the filename prefix before the first hyphen identifies the patient. For manifest input each slide ID defines one aggregation unit. Use an approved slide-to-patient mapping to combine multiple slides before deriving a patient score.
 
-## 3. Infer and stratify patients
+## Preprocessing and optional deduplication
 
-The default gland confidence threshold is 0.4 and the fixed patient cutoff is
-0.4776. A patient is classified as HGAIM when its confidence-weighted positive
-gland ratio is below the cutoff.
+Use `preprocess.py` on exported raster images (JPEG, PNG, BMP, TIFF):
 
 ```bash
-python fimrnet_release/infer.py \
-  --weights /path/to/best.pt \
-  --source /path/to/preprocessed_tiles \
-  --output-dir runs/fimrnet_inference \
-  --device 0 \
-  --save-annotated
+python preprocess.py --input-dir "$WSI_EXPORTS" --output-dir runs/tiles \
+  --scale 1.5 --tile-size 2048 --overlap 0.25 --mask-downsample 32 \
+  --closing-kernel 5 --tissue-threshold 0.8 --std-threshold 15 --jpeg-quality 95
+
+python infer.py --weights "$MODEL" --source runs/tiles --global-dedup \
+  --dedup-iou 0.5 --device cpu --output-dir runs/dedup_sensitivity
 ```
 
-When `--source` is a directory created by `preprocess.py`,
-`tiles_manifest.csv` is discovered automatically and WSI-level global
-deduplication is enabled. A manifest elsewhere can be supplied explicitly:
+The second command is a separate sensitivity configuration. It excludes detections centered on edge padding and greedily suppresses lower-confidence cross-tile matches from overlapping tiles on the same slide. The default is class-agnostic; `--class-aware-dedup` limits matching to the same class.
 
-```bash
-python fimrnet_release/infer.py \
-  --weights /path/to/best.pt \
-  --source /path/to/preprocessed_tiles \
-  --manifest /path/to/tiles_manifest.csv \
-  --dedup-iou 0.5 \
-  --output-dir runs/fimrnet_inference
-```
+`tile_predictions.csv` records detections entering aggregation, `aggregated_detections.csv` the detections used for scoring, `duplicate_matches.csv` the cross-tile decisions, and `patient_summary.csv` the counts, confidence sums and group. `run_config.json` records the settings used. The optional Gradio demo (`requirements-demo.txt`, then `python gradio_test.py --weights "$MODEL" --device cpu`) follows the same opt-in policy and serves one slide at a time.
 
-After conventional NMS within each tile, local boxes are mapped to the 1.5x
-enlarged-WSI coordinate system using the manifest. Detections are compared
-only when they belong to the same slide and originate from different,
-spatially overlapping source tiles. Confidence-descending greedy matching
-defines boxes with global IoU >= 0.5 as duplicates and retains the
-higher-confidence box. Matching is class-agnostic by default; a conflicting
-class assignment is retained from the higher-confidence box and recorded in
-the audit table. Use `--class-aware-dedup` to restrict matching to equal
-classes, or `--no-global-dedup` for an explicit tile-aggregation baseline.
+## Train, calibrate and compare
 
-Detections whose centers fall in white edge padding are excluded before
-deduplication. If no manifest is supplied or discovered, global coordinates
-cannot be recovered, so the CLI reports that deduplication was not applied
-and falls back to tile-wise aggregation.
-
-A slide recorded in the manifest but left with no retained tile or no
-Positive/Negative gland is still written to `patient_summary.csv` as
-`INSUFFICIENT_EVIDENCE`; it is never silently removed from the cohort.
-
-The command writes:
-
-- `tile_predictions.csv`: one row per raw tile-level detection, including
-  local and (when available) global coordinates.
-- `unique_glands.csv`: retained gland detections after global deduplication.
-- `duplicate_matches.csv`: auditable retained/removed pairs, global IoU, and
-  class-conflict flags.
-- `tile_summary.csv`: raw counts and weighted scores for each tile.
-- `patient_summary.csv`: patient/slide-level ratio and risk group calculated
-  from `unique_glands.csv` when deduplication is active.
-- `run_config.json`: the exact inference parameters.
-- `annotated/`: optional visual results.
-
-If labeled test data are available, official Ultralytics detector metrics can
-also be calculated:
-
-```bash
-python fimrnet_release/infer.py \
-  --weights /path/to/best.pt \
-  --source /path/to/test/images \
-  --data /path/to/data.yaml \
-  --split test \
-  --output-dir runs/fimrnet_test
-```
-
-## 4. Launch the web platform
-
-The platform provides gland-level and whole-slide tabs. It reuses
-`preprocess.py`, maps whole-slide detections to global coordinates, applies
-the same cross-tile deduplication as `infer.py`, and uses the same default
-confidence (0.4), global IoU (0.5), and patient cutoff (0.4776).
-
-```bash
-python fimrnet_release/gradio_test.py \
-  --weights /path/to/best.pt \
-  --device 0
-```
-
-Open `http://127.0.0.1:7860`. Public sharing is disabled unless `--share` is
-explicitly supplied. Do not upload identifiable clinical data to public links.
-The UI is compatible with Gradio 3.35.x. Each preprocessing run uses isolated
-temporary files, cleaned up when the platform exits. Previews are capped at 50
-tiles by default, but scoring includes all retained tiles. The whole-slide tab
-analyzes one uploaded slide, not multiple slides belonging to one patient.
-
-## Patient IDs
-
-For output created by `preprocess.py`, the parent directory name is used as the
-patient/slide ID. For a flat input directory, the default fallback takes the
-part of the filename before the first hyphen. A custom regular expression can
-be supplied with `--patient-id-regex`; its first capture group is used.
-
-## Global deduplication scope and limitations
-
-The release implements the experimentally evaluated confidence-ordered,
-class-agnostic global-IoU method. It is deterministic for a fixed set of
-tile-level predictions. It does not fuse box coordinates or average class
-probabilities: the highest-confidence detection represents each matched
-gland. The method also assumes that the preprocessing manifest and tile files
-remain paired; missing retained tiles cause a clear error rather than a
-partial analysis.
-
-The default global IoU of 0.5 is the primary setting. Alternative values
-should be reported as sensitivity analyses rather than selected from the test
-set. Conventional detector NMS remains a separate, within-tile operation
-controlled by `--iou`.
-
-## Anonymity and data privacy
-
-The release contains code only, without patient data or model checkpoints.
-Example commands use generic paths and do not identify private experiment
-directories. Preprocessing manifests store only input basenames, and custom
-JSON run summaries omit input/output/weight paths.
-
-This does **not** anonymize input images or filenames. Before sharing data or
-outputs, replace patient/slide IDs and filenames with approved anonymous IDs
-and remove identifying image content. Keep any ID mapping outside the release.
-The inference grouping logic uses the IDs supplied by the input filenames or
-directories; it does not silently rename or change patient group membership.
-
-Third-party training/validation tools may still write local paths into their
-own logs or checkpoint metadata. Review these artifacts separately before
-publication. Anonymous review submissions may also need to omit identifying
-paper titles or links, depending on the venue's requirements.
+`train.py --focal-loss --focal-gamma 2 --focal-alpha 0.25` selects focal classification loss. Without the switch, training uses the framework's BCE classification loss. Both configurations retain the standard box regression and DFL terms. [Experiment instructions](docs/reproducibility.md) include the complete training command, the loss definition, calibration, evaluation, quality ablations and baseline comparison.

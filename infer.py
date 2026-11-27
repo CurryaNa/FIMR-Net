@@ -7,14 +7,8 @@ import argparse
 import csv
 import json
 import re
-import sys
 from collections import Counter
 from pathlib import Path
-
-# Prefer an adjacent source checkout when available.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if (PROJECT_ROOT / "ultralytics").is_dir():
-    sys.path.insert(0, str(PROJECT_ROOT))
 
 try:
     from .global_dedup import (
@@ -48,9 +42,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--iou", type=float, default=0.7, help="Tile-level NMS IoU threshold")
     parser.add_argument("--dedup-iou", type=float, default=0.5, help="WSI-level cross-tile deduplication IoU")
     parser.add_argument("--manifest", type=Path, default=None, help="Preprocessing manifest; auto-detected under the source directory")
-    parser.add_argument("--no-global-dedup", action="store_true", help="Disable cross-tile deduplication even when a manifest is available")
+    dedup = parser.add_mutually_exclusive_group()
+    dedup.add_argument("--global-dedup", action="store_true", help="Opt in to cross-tile deduplication using the manifest")
+    dedup.add_argument("--no-global-dedup", dest="global_dedup", action="store_false", help="Keep cross-tile detections (default)")
+    parser.set_defaults(global_dedup=False)
     parser.add_argument("--class-aware-dedup", action="store_true", help="Only merge duplicates with the same predicted class")
-    parser.add_argument("--imgsz", type=int, default=896)
+    parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--max-det", type=int, default=300)
     parser.add_argument("--device", default=None)
@@ -133,19 +130,23 @@ def official_detector_evaluation(model, args: argparse.Namespace) -> dict | None
 
 
 def resolve_manifest(args: argparse.Namespace) -> Path | None:
-    """Return an explicit or adjacent manifest unless deduplication is disabled."""
-    if args.no_global_dedup:
-        return None
+    """Resolve tile metadata independently from the aggregation policy."""
     if args.manifest is not None:
         return args.manifest
     candidate = args.source / "tiles_manifest.csv" if args.source.is_dir() else None
-    return candidate if candidate is not None and candidate.is_file() else None
+    if candidate is not None and candidate.is_file():
+        return candidate
+    if args.global_dedup:
+        raise FileNotFoundError("--global-dedup requires a preprocessing manifest")
+    return None
 
 
 def main() -> None:
     args = parse_args()
     validate_args(args)
+    args.source = args.source.absolute()
     from ultralytics import YOLO
+    from ultralytics.data.loaders import LoadImagesAndVideos, SourceTypes
 
     image_paths = collect_images(args.source)
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -172,8 +173,12 @@ def main() -> None:
             f"Model classes must include {sorted(REQUIRED_CLASSES)}; found {sorted(available_classes)}"
         )
 
+    source = None
+    if image_paths:
+        source = LoadImagesAndVideos([str(path) for path in image_paths], batch=args.batch)
+        source.source_type = SourceTypes()
     predict_kwargs = {
-        "source": [str(path) for path in image_paths],
+        "source": source,
         "conf": args.conf,
         "iou": args.iou,
         "imgsz": args.imgsz,
@@ -234,10 +239,12 @@ def main() -> None:
                     "global_y2": "",
                 }
                 if metadata is not None:
-                    row = map_detection_to_global(row, metadata)
-                    if row is None:
+                    mapped = map_detection_to_global(row, metadata)
+                    if mapped is None and args.global_dedup:
                         skipped_padding_centers += 1
                         continue
+                    if mapped is not None:
+                        row = mapped
                 counts[class_name] += 1
                 weights[class_name] += confidence
                 detection_rows.append(row)
@@ -260,7 +267,7 @@ def main() -> None:
         )
         slide_tile_counts[patient_id] += 1
 
-    if tile_metadata is not None:
+    if args.global_dedup:
         unique_rows, duplicate_matches = deduplicate_by_slide(
             detection_rows, args.dedup_iou, args.class_aware_dedup
         )
@@ -299,7 +306,7 @@ def main() -> None:
         tile_rows,
         ["slide_id", "tile_name", "normal_count", "negative_count", "positive_count", "negative_weight", "positive_weight", "weighted_positive_ratio"],
     )
-    write_csv(args.output_dir / "unique_glands.csv", glands, ["gland_id", *detection_fields])
+    write_csv(args.output_dir / "aggregated_detections.csv", glands, ["gland_id", *detection_fields])
     write_csv(
         args.output_dir / "duplicate_matches.csv",
         duplicate_matches,
@@ -326,17 +333,20 @@ def main() -> None:
         "zero_denominator_policy": "INSUFFICIENT_EVIDENCE",
         "imgsz": args.imgsz,
         "nms_iou": args.iou,
-        "cross_tile_deduplication": tile_metadata is not None,
-        "global_dedup_iou": args.dedup_iou if tile_metadata is not None else None,
-        "class_aware_deduplication": args.class_aware_dedup if tile_metadata is not None else None,
+        "batch": args.batch,
+        "max_det": args.max_det,
+        "device": args.device,
+        "cross_tile_deduplication": args.global_dedup,
+        "global_dedup_iou": args.dedup_iou if args.global_dedup else None,
+        "class_aware_deduplication": args.class_aware_dedup if args.global_dedup else None,
         "deduplication_rule": (
             "confidence-descending greedy matching; same slide; different overlapping source tiles; "
             "global box IoU >= threshold; retain higher-confidence detection"
-            if tile_metadata is not None
-            else "not applied because no preprocessing manifest was supplied or discovered"
+            if args.global_dedup
+            else "preserve all post-NMS detections"
         ),
         "raw_detections": len(detection_rows),
-        "unique_glands": len(glands),
+        "aggregated_detections": len(glands),
         "duplicates_removed": len(duplicate_matches),
         "class_conflict_duplicates": sum(row["class_conflict"] for row in duplicate_matches),
         "detections_skipped_in_edge_padding": skipped_padding_centers,
