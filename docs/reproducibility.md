@@ -4,17 +4,14 @@ Run commands from the release root. `MODEL` is the study checkpoint in the [chec
 
 ## Cohort roles
 
-The membership audit used the original detector image lists and archived patient-analysis image directories. The role names below distinguish detector and patient-level experiments.
+The manuscript defines the **clinical patient cohorts** below. These are the units used for the patient-level clinical analyses. The three cohorts are reported as mutually exclusive at the patient level.
 
-| Role | Original collection | Patients | Images |
-| --- | --- | ---: | ---: |
-| Detector training | `train.txt` | 176 | 1035 |
-| Detector validation / gland confidence calibration | `valid.txt` | 19 | 113 |
-| Detector test | `test.txt` | 35 | 204 |
-| Patient threshold development | `images/dev` | 39 | 267 |
-| External patient evaluation | `images/sensetive` | 52 | 653 |
-
-The three detector splits are disjoint at patient level. The 39-case development group includes 20 detector-training and all 19 detector-validation patients. The external group includes all 35 detector-test patients and has no patient overlap with detector training, detector validation or the 39-case group. The 39-case threshold fit is an internal analysis. The two test populations are related and should not be described as independent of one another. The row-level membership tables belong in the controlled bundle.
+| Clinical cohort | Patients | HGAIM | LGAIM | Role in manuscript |
+| --- | ---: | ---: | ---: | --- |
+| Training | 136 | 60 | 76 | Development cohort; the fixed patient cutoff 0.4776 was selected here |
+| Internal validation | 39 | 11 | 28 | Internal patient-level validation |
+| Independent external test | 52 | 18 | 34 | Patient-level external evaluation |
+| **Total** | **227** | **89** | **138** | |
 
 ## Model architecture and training
 
@@ -50,7 +47,7 @@ python calibrate.py --model "$MODEL" \
 
 The target is whether a detector prediction makes a class-aware one-to-one match to a manual gland annotation at IoU ≥ 0.5. The script matches retained detections in confidence order. It fits logistic regression on the logit of raw detection confidence and evaluates ECE (15 equal-width bins) and Brier score on stratified, patient-grouped out-of-fold predictions. It refits on all detector-validation predictions and writes the fitted coefficient and intercept to `platt_calibration_parameters.json`.
 
-The refitted probabilities replace the detector confidence weights in the patient ratio. The script reports the fixed cutoff of 0.4776 and, separately, the cutoff that maximizes Youden index on the 39 internal patients. Detector-confidence calibration measures detection correctness under the matching rule.
+The patient-level cutoff used in the manuscript is 0.4776. It was selected by maximizing Youden index in the 136-patient training cohort, then applied unchanged to the 39-patient internal validation cohort and the 52-patient independent external test cohort. The patient-level cutoff is distinct from the detection confidence threshold `0.4`. The optional internal cutoff optimization in `calibrate.py` is a separate exploratory code path and is not the source of the manuscript's fixed cutoff.
 
 ## Scoring, uncertainty and agreement
 

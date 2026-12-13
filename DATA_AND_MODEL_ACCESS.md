@@ -1,6 +1,6 @@
 # Controlled access to the FIMR-Net study artifacts
 
-This repository distributes source, configurations and commands. Treat the pathology images, YOLO labels, patient membership and outcomes, row-level predictions, manual gland counts and study checkpoints as controlled artifacts pending institutional approval.
+This repository distributes source, configurations and commands. Treat the pathology images, YOLO labels, patient membership and outcomes, row-level predictions, manual gland counts and study checkpoints as controlled artifacts pending institutional approval. The clinical patient allocation reported in the manuscript is 136 training, 39 internal validation and 52 independent external test patients.
 
 1. Send the request privately to the corresponding author using the correspondence details in the manuscript. During blinded review, submit the request through the journal editor and ask for a private artifact-access channel. Use the subject “FIMR-Net controlled reproducibility request”. Include affiliation, lead investigator, intended experiments, a list of required artifacts, authorized users, and a storage, retention and deletion plan.
 2. The corresponding author should route the request to the dataset custodian and relevant institutional reviewers. The custodian should confirm the scope of permitted reuse and any ethics or data-use agreements required before access is granted.
@@ -14,7 +14,7 @@ These are the proposed handoff steps. The corresponding author and custodian mus
 | Bundle | Expected content |
 | --- | --- |
 | Model | Study `best.pt` and the approved initialization weights, with hashes from [the checkpoint register](checkpoints/README.md) |
-| Membership | `patient_membership.csv` with `split,patient_id,image_count`; `tile_membership.csv` with `split,patient_id,relative_image_path` |
+| Clinical cohort allocation | `clinical_patient_membership.csv` with `clinical_cohort,patient_id,outcome`, covering the manuscript's 136 training, 39 internal validation and 52 external test patients, if release is approved |
 | Analysis inputs | `internal_cohort.csv` with `patient_id,true_label`; `external_cohort.csv` with `patient_id,true_label,human_positive,human_negative`. Labels are P (HGAIM) and N (LGAIM). |
 | Images and labels | Approved exact archived tiles for detector train/validation/test, patient development, external testing and each quality condition. Include YOLO annotations and split lists where applicable. |
 | Replay outputs | Archived patient and detection CSVs, quality-condition summaries and baseline prediction exports for the experiments being requested |

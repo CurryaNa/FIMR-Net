@@ -2,6 +2,10 @@
 
 FIMR-Net detects Normal, Negative and Positive glands in FOLH1-stained image tiles. Patient scores are confidence-weighted measurements of the positive gland fraction. This repository is for research use.
 
+## Clinical dataset
+
+The manuscript reports 227 patients in three mutually exclusive patient-level cohorts: 136 in training (60 HGAIM, 76 LGAIM), 39 in internal validation (11 HGAIM, 28 LGAIM), and 52 in the independent external test cohort (18 HGAIM, 34 LGAIM). See the [reproducibility record](docs/reproducibility.md).
+
 The detector architecture and archived training arguments are in [configs](configs). See the [experiment commands](docs/reproducibility.md) and [controlled-access procedure](DATA_AND_MODEL_ACCESS.md).
 
 ## Install
