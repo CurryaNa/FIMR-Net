@@ -101,7 +101,7 @@ def main():
     parser.add_argument("--comparison-predictions", type=Path, help="Optional separate baseline patient CSV")
     parser.add_argument("--comparison-cutoff", type=float, help="Baseline decision cutoff selected without test data")
     parser.add_argument("--manual-column", help="Paired manual gland ratio in the prediction table")
-    parser.add_argument("--bootstrap", type=int, default=5000)
+    parser.add_argument("--bootstrap", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

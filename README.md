@@ -31,7 +31,7 @@ python infer.py --weights "$MODEL" --source "$DATA/images/sensetive" \
 
 python evaluate.py --predictions runs/external_raw/patient_summary.csv \
   --labels "$COHORT/external_cohort.csv" --cutoff 0.4776 \
-  --bootstrap 5000 --seed 42 --output runs/external_raw/metrics.json
+  --bootstrap 2000 --seed 42 --output runs/external_raw/metrics.json
 ```
 
 Within-tile NMS runs at IoU 0.7. The default aggregation retains detections across overlapping tiles, including when a preprocessing manifest is available. The ratio is the sum of Positive confidences divided by the combined Positive and Negative confidence sums. A ratio strictly below 0.4776 is classified as HGAIM. The HGAIM ROC score is one minus the ratio. A zero denominator is recorded as `INSUFFICIENT_EVIDENCE`; evaluation requires a finite score for every patient in the supplied cohort.

@@ -55,7 +55,7 @@ The patient-level cutoff used in the manuscript is 0.4776. It was selected by ma
 python evaluate.py --predictions "$COHORT/external_patient_calibrated_summary.csv" \
   --score-column raw_weighted_ratio --cutoff 0.4776 \
   --comparison-column calibrated_weighted_ratio --comparison-cutoff 0.4776 \
-  --manual-column human_positive_ratio --bootstrap 5000 --seed 42 \
+  --manual-column human_positive_ratio --bootstrap 2000 --seed 42 \
   --output runs/archived_external_metrics.json
 ```
 
@@ -89,7 +89,7 @@ Use one row per approved patient ID with a lower-is-HGAIM score in the baseline 
 python evaluate.py --predictions runs/external_raw/patient_summary.csv \
   --labels "$COHORT/external_cohort.csv" --cutoff 0.4776 \
   --comparison-predictions "$BASELINE_CSV" --comparison-column baseline_ratio \
-  --comparison-cutoff "$BASELINE_CUTOFF" --bootstrap 5000 --seed 42 \
+  --comparison-cutoff "$BASELINE_CUTOFF" --bootstrap 2000 --seed 42 \
   --output runs/baseline_comparison.json
 ```
 
